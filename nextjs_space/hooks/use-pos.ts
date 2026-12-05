@@ -22,7 +22,19 @@ export interface PaymentItem {
   amount: number;
 }
 
-export function usePOS() {
+export interface FinalizarVendaOptions {
+  items?: CartItem[];
+  onSuccess?: () => Promise<void> | void;
+}
+
+export interface UsePOSOptions {
+  activeItems?: CartItem[] | null;
+  onSaleSuccess?: () => Promise<void> | void;
+}
+
+export function usePOS(options?: UsePOSOptions) {
+  const activeItems = options?.activeItems;
+  const onSaleSuccess = options?.onSaleSuccess;
   const [products, setProducts] = useState<Product[]>([]);
   const [searchResults, setSearchResults] = useState<Product[]>([]);
   const [sortOption, setSortOption] = useState<string>("name_asc");
@@ -174,9 +186,14 @@ export function usePOS() {
     localStorage.setItem("pdv_cart", JSON.stringify(cart));
   }, [cart]);
 
+  const effectiveCart = useMemo(
+    () => (activeItems !== undefined && activeItems !== null ? activeItems : cart),
+    [activeItems, cart],
+  );
+
   const total = useMemo(
-    () => cart.reduce((acc, item) => acc + item.subtotal, 0),
-    [cart],
+    () => effectiveCart.reduce((acc, item) => acc + item.subtotal, 0),
+    [effectiveCart],
   );
 
   // Cálculo do valor restante (total - pagamentos já adicionados)
@@ -490,8 +507,14 @@ export function usePOS() {
     localStorage.removeItem("pdv_payment_method");
   };
 
-  const finalizarVenda = async () => {
-    if (cart.length === 0) {
+  const finalizarVenda = async (saleOptions?: FinalizarVendaOptions) => {
+    const itemsToSell = saleOptions?.items ?? effectiveCart;
+    const isCustomSale = Boolean(
+      saleOptions?.items || (activeItems !== undefined && activeItems !== null),
+    );
+    const saleTotal = itemsToSell.reduce((acc, item) => acc + item.subtotal, 0);
+
+    if (itemsToSell.length === 0) {
       toast({
         title: "Carrinho vazio",
         description: "Adicione produtos ao carrinho antes de finalizar",
@@ -514,12 +537,13 @@ export function usePOS() {
 
     // Validar se o pagamento cobre o total (considerando troco)
     const somaPagamentos = payments.reduce((acc, p) => acc + p.amount, 0);
-    const valorEfetivo = somaPagamentos - trocoTotal;
+    const effectiveTroco = Math.max(0, somaPagamentos - saleTotal);
+    const valorEfetivo = somaPagamentos - effectiveTroco;
 
-    if (valorEfetivo < total - 0.01) {
+    if (valorEfetivo < saleTotal - 0.01) {
       toast({
         title: "Pagamento insuficiente",
-        description: `Faltam R$ ${(total - valorEfetivo).toFixed(
+        description: `Faltam R$ ${(saleTotal - valorEfetivo).toFixed(
           2,
         )} para cobrir o total.`,
         variant: "destructive",
@@ -537,7 +561,7 @@ export function usePOS() {
     }));
 
     const salePayload = {
-      items: cart.map((item) => ({
+      items: itemsToSell.map((item) => ({
         productId: item.product.id,
         quantidade: item.quantidade,
         precoUnitario: item.precoUnitarioNoMomento,
@@ -546,7 +570,7 @@ export function usePOS() {
       payments: paymentsPayload,
       // Campos legacy para compatibilidade
       valorRecebido: somaPagamentos,
-      troco: trocoTotal > 0 ? trocoTotal : null,
+      troco: effectiveTroco > 0 ? effectiveTroco : null,
     };
 
     try {
@@ -568,7 +592,7 @@ export function usePOS() {
 
         // ... Success logic ...
         // Atualizar estoque local para refletir na UI imediatamente
-        for (const item of cart) {
+        for (const item of itemsToSell) {
           const product = await db.products.get(item.product.id);
           if (product) {
             await db.products.update(item.product.id, {
@@ -628,7 +652,7 @@ export function usePOS() {
 
         // Atualizar estoque local imediatamente para refletir na UI
         try {
-          for (const item of cart) {
+          for (const item of itemsToSell) {
             const product = await db.products.get(item.product.id);
             if (product) {
               await db.products.update(item.product.id, {
@@ -658,9 +682,19 @@ export function usePOS() {
       }
     }
 
+    // Executar callback pós-sucesso (ex: remover comanda em aberto após venda confirmada)
+    const successCallback = saleOptions?.onSuccess ?? onSaleSuccess;
+    if (successCallback) {
+      try {
+        await successCallback();
+      } catch (callbackError) {
+        console.error("Erro no callback pós-venda:", callbackError);
+      }
+    }
+
     // Success (either online or offline saved)
-    setLastSaleTotal(total);
-    setLastCartItems([...cart]);
+    setLastSaleTotal(saleTotal);
+    setLastCartItems([...itemsToSell]);
 
     // Determinar método de exibição
     if (payments.length > 1) {
@@ -673,10 +707,16 @@ export function usePOS() {
 
     setLastPayments([...payments]);
     setLastValorRecebido(somaPagamentos);
-    setLastTroco(trocoTotal > 0 ? trocoTotal : null);
+    setLastTroco(effectiveTroco > 0 ? effectiveTroco : null);
 
     setShowSuccessScreen(true);
-    clearCart();
+    if (isCustomSale) {
+      clearPayments();
+      setMetodoPagamento("");
+      setValorRecebido("");
+    } else {
+      clearCart();
+    }
     setFinalizing(false);
 
     // Refresh local stock if needed (optional, logic might be complex locally without full sync)
@@ -684,7 +724,12 @@ export function usePOS() {
 
   const handleNewSale = () => {
     setShowSuccessScreen(false);
-    clearCart();
+    clearPayments();
+    setMetodoPagamento("");
+    setValorRecebido("");
+    if (activeItems === undefined || activeItems === null) {
+      clearCart();
+    }
   };
 
   return {

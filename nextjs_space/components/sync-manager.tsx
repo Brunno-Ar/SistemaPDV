@@ -14,15 +14,13 @@ export function SyncManager() {
   const { isOnline } = useNetwork();
   const hasSynced = useRef(false);
 
-  // 1. Clear DB on Logout
+  // 1. Clear only the product cache on logout
   useEffect(() => {
     if (status === "unauthenticated") {
       hasSynced.current = false;
-      db.delete()
-        .then(() => {
-          // console.log("Local DB cleared on logout");
-        })
-        .catch((err) => console.error("Error clearing DB", err));
+      db.open()
+        .then(() => db.products.clear())
+        .catch((err) => console.error("Error clearing product cache", err));
     }
   }, [status]);
 
