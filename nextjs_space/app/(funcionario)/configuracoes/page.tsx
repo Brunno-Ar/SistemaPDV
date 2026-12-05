@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/hooks/use-toast";
-import { Loader2, Lock, Building2 } from "lucide-react";
+import { Loader2, Lock, Building2, KeyRound, ShieldCheck } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSession } from "next-auth/react";
 import { InstallPrompt } from "@/components/pwa/install-prompt";
@@ -25,12 +26,46 @@ export default function ConfiguracoesPage() {
     confirm: "",
   });
   const [authPassword, setAuthPassword] = useState("");
+  const [authPasswordConfigured, setAuthPasswordConfigured] = useState<boolean | null>(null);
+  const [loadingAuthStatus, setLoadingAuthStatus] = useState(false);
+  const [authPasswordError, setAuthPasswordError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingAuth, setLoadingAuth] = useState(false);
 
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  const isAdminWithEmpresa =
+    session?.user?.role === "admin" && !!session?.user?.empresaId;
+
+  useEffect(() => {
+    if (!isAdminWithEmpresa) {
+      setAuthPasswordConfigured(null);
+      return;
+    }
+
+    let cancelled = false;
+    async function loadAuthPasswordStatus() {
+      setLoadingAuthStatus(true);
+      try {
+        const res = await fetch("/api/admin/config/auth-password");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled) {
+          setAuthPasswordConfigured(Boolean(data?.configured));
+        }
+      } catch {
+        // Ignora erro silenciosamente para nao bloquear demais configuracoes
+      } finally {
+        if (!cancelled) setLoadingAuthStatus(false);
+      }
+    }
+    loadAuthPasswordStatus();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdminWithEmpresa]);
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,11 +124,14 @@ export default function ConfiguracoesPage() {
 
   const handleSaveAuthPassword = async (e: React.FormEvent) => {
     e.preventDefault();
+    setAuthPasswordError(null);
 
     if (authPassword.length < 4) {
+      const msg = "A senha de autorização deve ter pelo menos 4 caracteres";
+      setAuthPasswordError(msg);
       toast({
         title: "Erro",
-        description: "A senha de autorização deve ter pelo menos 4 caracteres",
+        description: msg,
         variant: "destructive",
       });
       return;
@@ -119,7 +157,9 @@ export default function ConfiguracoesPage() {
         description: "Senha de autorização atualizada com sucesso",
       });
 
+      setAuthPasswordConfigured(true);
       setAuthPassword("");
+      setAuthPasswordError(null);
     } catch (error) {
       toast({
         title: "Erro",
@@ -250,8 +290,90 @@ export default function ConfiguracoesPage() {
           </form>
         </div>
 
+        {/* Auth Password Section (Admin Only) */}
+        {isAdminWithEmpresa && (
+          <div className="bg-white dark:bg-zinc-900 rounded-xl border border-gray-200 dark:border-zinc-800 p-6 shadow-sm h-fit">
+            <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
+              <h2 className="text-lg font-semibold text-gray-900 dark:text-white flex items-center gap-2">
+                <KeyRound className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
+                Senha de Autorização do Caixa (Gerente)
+              </h2>
+              {loadingAuthStatus ? (
+                <Skeleton className="h-5 w-40" />
+              ) : authPasswordConfigured !== null ? (
+                <Badge
+                  variant="outline"
+                  className={
+                    authPasswordConfigured
+                      ? "border-green-200 bg-green-50 text-green-700 dark:border-green-800 dark:bg-green-950/40 dark:text-green-300"
+                      : "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                  }
+                >
+                  {authPasswordConfigured ? (
+                    <span className="flex items-center gap-1">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      Senha personalizada configurada
+                    </span>
+                  ) : (
+                    "Usando senha padrão do administrador"
+                  )}
+                </Badge>
+              ) : null}
+            </div>
+
+            <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
+              Usada para liberar fechamento de caixa quando houver divergência.
+            </p>
+
+            <form
+              onSubmit={handleSaveAuthPassword}
+              noValidate
+              className="space-y-4"
+            >
+              <div className="space-y-2">
+                <Label htmlFor="authPassword">Nova Senha de Autorização</Label>
+                <Input
+                  id="authPassword"
+                  type="password"
+                  value={authPassword}
+                  onChange={(e) => {
+                    setAuthPassword(e.target.value);
+                    if (authPasswordError) setAuthPasswordError(null);
+                  }}
+                  placeholder="Mínimo 4 caracteres"
+                  autoComplete="new-password"
+                  minLength={4}
+                />
+                {authPasswordError && (
+                  <p
+                    role="alert"
+                    className="text-xs text-red-500 dark:text-red-400"
+                  >
+                    {authPasswordError}
+                  </p>
+                )}
+              </div>
+
+              <Button
+                type="submit"
+                className="w-full bg-blue-600 hover:bg-blue-700 text-white"
+                disabled={loadingAuth}
+              >
+                {loadingAuth ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Salvando...
+                  </>
+                ) : (
+                  "Salvar Senha de Autorização"
+                )}
+              </Button>
+            </form>
+          </div>
+        )}
+
         {/* Company Settings Section (Admin Only) */}
-        {session?.user?.role === "admin" && !!session?.user?.empresaId && (
+        {isAdminWithEmpresa && (
           <CompanySettingsSection />
         )}
       </div>

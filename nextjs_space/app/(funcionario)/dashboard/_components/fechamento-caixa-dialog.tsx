@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSession } from "next-auth/react";
+import { getOpenTabsSummary, OpenTabsSummary } from "@/lib/open-tabs";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -56,7 +58,36 @@ export function FechamentoCaixaDialog({
   onSuccess,
   saldoInicial,
 }: FechamentoCaixaDialogProps) {
+  const { data: session } = useSession();
   const [processing, setProcessing] = useState(false);
+  const [openTabsSummary, setOpenTabsSummary] =
+    useState<OpenTabsSummary | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setOpenTabsSummary(null);
+      return;
+    }
+
+    const empresaId = session?.user?.empresaId;
+    if (!empresaId) return;
+
+    let cancelled = false;
+    async function loadOpenTabsSummary(targetEmpresaId: string) {
+      try {
+        const summary = await getOpenTabsSummary(targetEmpresaId);
+        if (!cancelled) {
+          setOpenTabsSummary(summary);
+        }
+      } catch (error) {
+        console.error("Erro ao consultar contas em aberto no fechamento:", error);
+      }
+    }
+    loadOpenTabsSummary(empresaId);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, session?.user?.empresaId]);
 
   // Inputs Fechamento
   const [valorDinheiro, setValorDinheiro] = useState("");
@@ -236,7 +267,30 @@ export function FechamentoCaixaDialog({
         </DialogHeader>
 
         {etapaFechamento === "contagem" && (
-          <div className="py-4">
+          <div className="py-4 space-y-4">
+            {openTabsSummary && openTabsSummary.count > 0 && (
+              <div
+                role="alert"
+                className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3 flex items-start gap-2.5 text-amber-900 dark:text-amber-200"
+              >
+                <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="text-sm space-y-0.5">
+                  <p className="font-semibold">
+                    {openTabsSummary.count}{" "}
+                    {openTabsSummary.count === 1
+                      ? "conta em aberto pendente"
+                      : "contas em aberto pendentes"}
+                  </p>
+                  <p className="text-xs text-amber-800 dark:text-amber-300">
+                    Total pendente de{" "}
+                    <span className="font-semibold">
+                      {formatCurrency(openTabsSummary.totalAmount)}
+                    </span>
+                    . Você ainda pode fechar o caixa normalmente se desejar.
+                  </p>
+                </div>
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="grid gap-2">
                 <Label htmlFor="valorDinheiro">Dinheiro na Gaveta</Label>

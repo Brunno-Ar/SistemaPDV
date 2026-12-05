@@ -13,6 +13,7 @@ import {
   Banknote,
   X,
   Check,
+  FolderOpen,
 } from "lucide-react";
 import { CartItem, PaymentItem } from "@/hooks/use-pos";
 import { parseCurrency } from "@/lib/utils";
@@ -35,6 +36,11 @@ interface CartSummaryProps {
   paymentError: boolean;
   setPaymentError: (error: boolean) => void;
   total: number;
+  mode?: "quick" | "tab";
+  activeTabName?: string | null;
+  onSaveAsOpenTab?: () => void;
+  finalizeLabel?: string;
+  allowOfflineFinalize?: boolean;
 }
 
 // Labels e ícones para métodos de pagamento
@@ -86,6 +92,11 @@ export function CartSummary({
   paymentError,
   setPaymentError,
   total,
+  mode = "quick",
+  activeTabName,
+  onSaveAsOpenTab,
+  finalizeLabel,
+  allowOfflineFinalize = false,
 }: CartSummaryProps) {
   // Estado para o modal de input de valor
   const [selectedMethod, setSelectedMethod] = useState<
@@ -135,15 +146,24 @@ export function CartSummary({
   // Calcular se pode finalizar (restante <= 0 OU pagamentos cobrem tudo)
   const canFinalize =
     cart.length > 0 && payments.length > 0 && valorRestante <= 0.01;
+  const isBlockedOffline = isOffline && !allowOfflineFinalize;
 
   return (
     <div className="h-full flex flex-col bg-white dark:bg-[#182635] rounded-2xl shadow-lg border border-gray-100 dark:border-gray-700 overflow-hidden">
       {/* Header */}
       <div className="flex-none p-4 border-b border-gray-100 dark:border-gray-700 bg-white dark:bg-[#182635] z-10">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-lg font-bold text-gray-800 dark:text-gray-100">
-            <ShoppingCart className="h-5 w-5 text-primary" />
-            <span>Carrinho</span>
+          <div className="flex items-center gap-2 text-lg font-bold text-gray-800 dark:text-gray-100 min-w-0">
+            {mode === "tab" ? (
+              <FolderOpen className="h-5 w-5 text-primary shrink-0" />
+            ) : (
+              <ShoppingCart className="h-5 w-5 text-primary shrink-0" />
+            )}
+            <span className="truncate">
+              {mode === "tab" && activeTabName
+                ? `Conta: ${activeTabName}`
+                : "Carrinho"}
+            </span>
           </div>
           <span className="text-xs font-medium px-2.5 py-1 bg-gray-100 dark:bg-zinc-800 rounded-full text-gray-600 dark:text-gray-400">
             {cart.length} {cart.length === 1 ? "item" : "itens"}
@@ -453,6 +473,19 @@ export function CartSummary({
           </span>
         </div>
 
+        {mode === "quick" && cart.length > 0 && onSaveAsOpenTab && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onSaveAsOpenTab}
+            disabled={finalizing}
+            className="w-full h-11 rounded-xl border-amber-300 dark:border-amber-700 bg-amber-50/70 hover:bg-amber-100 text-amber-800 dark:bg-amber-950/30 dark:hover:bg-amber-950/50 dark:text-amber-300 font-semibold transition-colors"
+          >
+            <FolderOpen className="h-4 w-4 mr-2" />
+            Deixar em Aberto
+          </Button>
+        )}
+
         {/* Action Buttons */}
         <div className="grid grid-cols-4 gap-3">
           <Button
@@ -460,7 +493,7 @@ export function CartSummary({
             onClick={onClear}
             disabled={finalizing || cart.length === 0}
             className="col-span-1 h-14 rounded-xl border-gray-200 dark:border-zinc-700 hover:bg-red-50 hover:text-red-600 hover:border-red-200 dark:hover:bg-red-900/20 transition-colors"
-            title="Limpar Carrinho"
+            title={mode === "tab" ? "Limpar Itens da Conta" : "Limpar Carrinho"}
           >
             <Trash2 className="h-5 w-5" />
           </Button>
@@ -469,12 +502,12 @@ export function CartSummary({
             id="btn-finalizar-venda"
             onClick={onFinalize}
             className="col-span-3 h-14 rounded-xl bg-primary hover:bg-primary/90 text-white font-bold text-lg shadow-lg shadow-primary/20 disabled:opacity-50 disabled:cursor-not-allowed"
-            disabled={finalizing || isOffline || !canFinalize}
+            disabled={finalizing || isBlockedOffline || !canFinalize}
           >
             <span className="flex items-center justify-center gap-2">
               {finalizing ? (
                 "Processando..."
-              ) : isOffline ? (
+              ) : isBlockedOffline ? (
                 "Sem Conexão"
               ) : !canFinalize ? (
                 payments.length === 0 ? (
@@ -485,7 +518,7 @@ export function CartSummary({
               ) : (
                 <>
                   <DollarSign className="h-5 w-5" />
-                  Finalizar (F12)
+                  {finalizeLabel ?? "Finalizar (F12)"}
                 </>
               )}
             </span>
